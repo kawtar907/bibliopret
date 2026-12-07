@@ -5,59 +5,98 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import { Loan } from './entities/loan.entity.js';
 import { Book } from '../books/entities/book.entity.js';
 import { Member, MemberStatus } from '../members/entities/member.entity.js';
 import { CreateLoanDto } from './dto/create-loan.dto.js';
+import { UpdateLoanDto } from './dto/update-loan.dto.js';
 
 @Injectable()
 export class LoansService {
   constructor(
-    @InjectRepository(Loan) private loans: Repository<Loan>,
-    @InjectRepository(Book) private books: Repository<Book>,
-    @InjectRepository(Member) private members: Repository<Member>,
+    @InjectRepository(Loan)
+    private loans: Repository<Loan>,
+    @InjectRepository(Book)
+    private books: Repository<Book>,
+    @InjectRepository(Member)
+    private members: Repository<Member>,
+    private dataSource: DataSource,
   ) {}
 
   async create(dto: CreateLoanDto) {
-    const member = await this.members.findOneBy({ id: dto.memberId });
-    if (!member) throw new NotFoundException('Membre introuvable');
+    return this.dataSource.transaction(async (em) => {
+      const member = await em.findOneBy(Member, { id: dto.memberId });
+      if (!member) {
+        throw new NotFoundException('Membre introuvable');
+      }
 
-    const book = await this.books.findOneBy({ id: dto.bookId });
-    if (!book) throw new NotFoundException('Livre introuvable');
+      const book = await em.findOne(Book, {
+        where: { id: dto.bookId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!book) {
+        throw new NotFoundException('Livre introuvable');
+      }
 
-    if (member.status === MemberStatus.SUSPENDED) {
-      throw new ForbiddenException('Membre suspendu'); // RM2
-    }
-    if (book.availableCopies < 1) {
-      throw new ConflictException('Aucun exemplaire disponible'); // RM1
-    }
+      if (member.status === MemberStatus.SUSPENDED) {
+        throw new ForbiddenException('Membre suspendu'); // RM2
+      }
 
-    const active = await this.loans.count({
-      where: { member: { id: member.id }, returnedAt: IsNull() },
+      if (book.availableCopies < 1) {
+        throw new ConflictException('Aucun exemplaire disponible'); // RM1
+      }
+
+      const active = await em.count(Loan, {
+        where: { member: { id: member.id }, returnedAt: IsNull() },
+      });
+      if (active >= 3) {
+        throw new ConflictException('3 emprunts en cours maximum'); // RM3
+      }
+
+      const same = await em.exists(Loan, {
+        where: {
+          member: { id: member.id },
+          book: { id: book.id },
+          returnedAt: IsNull(),
+        },
+      });
+      if (same) {
+        throw new ConflictException('Livre déjà emprunté par ce membre'); // RM4
+      }
+
+      book.availableCopies -= 1;
+      await em.save(Book, book);
+
+      const borrowedAt = new Date();
+      const dueDate = new Date(borrowedAt);
+      dueDate.setDate(dueDate.getDate() + 14); // À adapter si RM5 précise un autre nombre de jours
+
+      const loan = em.create(Loan, {
+        book,
+        member,
+        borrowedAt,
+        dueDate,
+        returnedAt: null,
+      });
+
+      return em.save(Loan, loan);
     });
-    if (active >= 3) {
-      throw new ConflictException('3 emprunts en cours maximum'); // RM3
-    }
+  }
 
-    const same = await this.loans.exists({
-      where: {
-        member: { id: member.id },
-        book: { id: book.id },
-        returnedAt: IsNull(),
-      },
-    });
-    if (same) {
-      throw new ConflictException('Livre déjà emprunté par ce membre'); // RM4
-    }
+  findAll() {
+    return `This action returns all loans`;
+  }
 
-    const loan = this.loans.create({
-      book,
-      member,
-      borrowedAt: new Date(),
-      dueDate: new Date(), // calculée correctement à l'objectif 7
-      returnedAt: null,
-    });
-    return this.loans.save(loan);
+  findOne(id: number) {
+    return `This action returns a #${id} loan`;
+  }
+
+  update(id: number, updateLoanDto: UpdateLoanDto) {
+    return `This action updates a #${id} loan`;
+  }
+
+  remove(id: number) {
+    return `This action removes a #${id} loan`;
   }
 }
