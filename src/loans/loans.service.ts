@@ -83,6 +83,18 @@ export class LoansService {
       return em.save(Loan, loan);
     });
   }
+  async returnLoan(id: number) {
+  return this.dataSource.transaction(async (em) => {
+    const loan = await em.findOne(Loan, { where: { id }, relations: {book: true, member: true }});
+    if (!loan) throw new NotFoundException('Emprunt introuvable');           // 404
+    if (loan.returnedAt) throw new ConflictException('Emprunt déjà rendu');  // RM7
+
+    loan.returnedAt = new Date();
+    loan.book.availableCopies += 1;
+    await em.save(loan.book);
+    return em.save(loan);
+  });
+}
 
   findAll() {
     return `This action returns all loans`;
