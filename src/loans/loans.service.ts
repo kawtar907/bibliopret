@@ -88,8 +88,14 @@ export class LoansService {
     const loan = await em.findOne(Loan, { where: { id }, relations: {book: true, member: true }});
     if (!loan) throw new NotFoundException('Emprunt introuvable');           // 404
     if (loan.returnedAt) throw new ConflictException('Emprunt déjà rendu');  // RM7
-
     loan.returnedAt = new Date();
+    const MS_DAY = 24 * 60 * 60 * 1000;
+    const daysLate = Math.max(0, Math.floor((loan.returnedAt.getTime() - loan.dueDate.getTime()) / MS_DAY));
+    loan.penalty = Math.min(daysLate * 0.5, 10);                 // RM8 : 0,50 €/jour, plafonné à 10 €
+    if (daysLate > 7) {                                          // RM9
+  loan.member.status = MemberStatus.SUSPENDED;
+  await em.save(loan.member);
+}
     loan.book.availableCopies += 1;
     await em.save(loan.book);
     return em.save(loan);
