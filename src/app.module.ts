@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { BooksModule } from './books/books.module.js';
+import { MembersModule } from './members/members.module.js';
+import { LoansModule } from './loans/loans.module.js';
 
 @Module({
   imports: [
@@ -18,6 +21,9 @@ import { TypeOrmModule } from '@nestjs/typeorm';
         synchronize: true,
       }),
     }),
+    BooksModule,
+    MembersModule,
+    LoansModule,
   ],
 })
 export class AppModule {}
